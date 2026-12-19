@@ -77,17 +77,22 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
   @Override
   protected @C.FormatSupport int supportsFormatInternal(Format format) {
     String mimeType = Assertions.checkNotNull(format.sampleMimeType);
+    @C.FormatSupport int support;
     if (!FfmpegLibrary.isAvailable() || !MimeTypes.isAudio(mimeType)) {
-      return C.FORMAT_UNSUPPORTED_TYPE;
+      support = C.FORMAT_UNSUPPORTED_TYPE;
     } else if (!FfmpegLibrary.supportsFormat(mimeType)
         || (!sinkSupportsFormat(format, C.ENCODING_PCM_16BIT)
             && !sinkSupportsFormat(format, C.ENCODING_PCM_FLOAT))) {
-      return C.FORMAT_UNSUPPORTED_SUBTYPE;
+      support = C.FORMAT_UNSUPPORTED_SUBTYPE;
     } else if (format.cryptoType != C.CRYPTO_TYPE_NONE) {
-      return C.FORMAT_UNSUPPORTED_DRM;
+      support = C.FORMAT_UNSUPPORTED_DRM;
     } else {
-      return C.FORMAT_HANDLED;
+      support = C.FORMAT_HANDLED;
     }
+    if (MimeTypes.AUDIO_MPEG_L2.equals(mimeType) || MimeTypes.AUDIO_MPEG_L1.equals(mimeType)) {
+      android.util.Log.i("ZX-FF", "renderer supportsFormat mime=" + mimeType + " -> " + support);
+    }
+    return support;
   }
 
   @Override
@@ -106,6 +111,7 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
     TraceUtil.beginSection("createFfmpegAudioDecoder");
     int initialInputBufferSize =
         format.maxInputSize != Format.NO_VALUE ? format.maxInputSize : DEFAULT_INPUT_BUFFER_SIZE;
+    android.util.Log.i("ZX-FF", "renderer createDecoder mime=" + format.sampleMimeType + " maxIn=" + initialInputBufferSize);
     FfmpegAudioDecoder decoder =
         new FfmpegAudioDecoder(
             format, NUM_BUFFERS, NUM_BUFFERS, initialInputBufferSize, shouldOutputFloat(format));
