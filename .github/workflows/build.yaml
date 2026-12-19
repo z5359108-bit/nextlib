@@ -2,7 +2,7 @@ name: Build nextlib
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, mp2-audio ]
   pull_request:
 concurrency:
   group: build-${{ github.ref }}
