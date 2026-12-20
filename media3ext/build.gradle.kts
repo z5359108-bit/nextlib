@@ -60,6 +60,7 @@ tasks.preBuild.dependsOn(ffmpegSetup)
 
 dependencies {
     implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.exoplayer.hls)
     implementation(libs.google.errorprone.annotations)
     implementation(libs.androidx.annotation)
     compileOnly(libs.checker.qual)
