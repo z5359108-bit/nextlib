@@ -25,9 +25,9 @@ import java.util.Map;
  * NAL units at all. ExoPlayer's {@code SampleQueue} drops every sample that does not carry
  * {@link C#BUFFER_FLAG_KEY_FRAME} (before the first keyframe and across splices), so such streams
  * play audio with a permanently black video frame. This factory wraps the default extractor chain
- * and, once a video track is proven keyframe-less (detection window of 100 access units with no
- * IDR NAL), force-marks its samples as keyframes so ExoPlayer consumes them like any other
- * stream.
+ * and force-marks its samples as keyframes until the first IDR NAL unit is seen; streams that
+ * never emit IDRs are therefore consumed like any other stream, with no start-up delay. Streams
+ * with real keyframes switch to a fully inert passthrough right after the first IDR.
  *
  * <p>Streams with real keyframes are detected during the same window and from then on pass
  * through completely unmodified, so normal channels keep their exact original behaviour

@@ -21,15 +21,18 @@ import java.io.IOException;
  * without IDRs therefore never renders video. This wrapper detects that situation and force-marks
  * samples as keyframes so playback can start from the first available frame.
  *
- * <p>Mode machine (per video track):
+ * <p>Policy per video track: samples are force-marked as keyframes <em>until the first IDR NAL
+ * unit is seen</em>, then the track switches permanently to native passthrough.
+ *
  * <ul>
- *   <li>{@link #MODE_DETECTING}: samples pass through untouched while the wrapper scans for IDR
- *       NAL units. Streams with real keyframes switch to {@link #MODE_NATIVE} and behaviour is
- *       byte-for-byte identical to the unmodified pipeline.</li>
- *   <li>{@link #MODE_FORCE_KEYFRAMES}: entered after {@link #DETECTION_THRESHOLD_SAMPLES} video
- *       samples without a single IDR NAL. Every subsequent sample is marked as a keyframe (sticky).
- *       Harmless for decoders: the flag is only a hint, and it also makes {@code splice()}
- *       transitions and seeks succeed.</li>
+ *   <li>Streams with real keyframes: HLS segments start at IDR frames, so the first sample is
+ *       already a keyframe and the force-marking is a no-op; after the first IDR the wrapper is
+ *       fully inert and behaviour is byte-for-byte identical to the unmodified pipeline
+ *       (keyframe-aligned seeks, natural splice handling).</li>
+ *   <li>Keyframe-less (intra-refresh) streams: no IDR ever arrives, so every sample is marked and
+ *       ExoPlayer renders from the first available frame, exactly like ffmpeg/VLC-based players.
+ *       There is no detection delay, and the audio and video sample queues start at the same
+ *       timestamp, so no buffering oscillation can build up.</li>
  * </ul>
  */
 @UnstableApi
@@ -38,20 +41,15 @@ final class ZxKeyframeTrackOutput implements TrackOutput {
   private static final String TAG = "ZX-KF";
 
   private static final int MODE_NATIVE = 0;
-  private static final int MODE_DETECTING = 1;
-  private static final int MODE_FORCE_KEYFRAMES = 2;
-
-  /** Video samples (access units) scanned before a stream is declared keyframe-less. */
-  private static final int DETECTION_THRESHOLD_SAMPLES = 100;
+  private static final int MODE_FORCE_KEYFRAMES = 1;
 
   private TrackOutput delegate;
 
-  private int mode = MODE_DETECTING;
+  private int mode = MODE_FORCE_KEYFRAMES;
   private boolean isAvc;
   private boolean isHevc;
   private boolean scanning;
   private boolean idrSeen;
-  private int samplesWithoutIdr;
 
   /** Last three scanned bytes; carries start-code prefixes across {@link #sampleData} calls. */
   private int p1 = -1;
@@ -81,13 +79,10 @@ final class ZxKeyframeTrackOutput implements TrackOutput {
       isHevc = hevc;
       scanning = avc || hevc;
       idrSeen = false;
-      samplesWithoutIdr = 0;
       p1 = -1;
       p2 = -1;
       p3 = -1;
-      if (mode == MODE_FORCE_KEYFRAMES) {
-        mode = MODE_DETECTING;
-      }
+      mode = MODE_FORCE_KEYFRAMES;
     }
     delegate.format(format);
   }
@@ -99,7 +94,7 @@ final class ZxKeyframeTrackOutput implements TrackOutput {
 
   @Override
   public void sampleData(ParsableByteArray data, int length, @SampleDataPart int sampleDataPart) {
-    if (scanning && mode == MODE_DETECTING && !idrSeen) {
+    if (scanning && !idrSeen) {
       scanForIdr(data, length);
     }
     delegate.sampleData(data, length, sampleDataPart);
@@ -122,19 +117,16 @@ final class ZxKeyframeTrackOutput implements TrackOutput {
     p1 = -1;
     p2 = -1;
     p3 = -1;
-    if (mode == MODE_DETECTING) {
-      if (idrSeen) {
-        mode = MODE_NATIVE;
-        Log.d(TAG, "IDR keyframes present, native passthrough");
-      } else if (++samplesWithoutIdr >= DETECTION_THRESHOLD_SAMPLES) {
-        mode = MODE_FORCE_KEYFRAMES;
-        Log.d(TAG, "keyframe-less TS stream detected, marking samples as keyframes");
-      }
-    }
     if (mode == MODE_FORCE_KEYFRAMES) {
       flags |= C.BUFFER_FLAG_KEY_FRAME;
     }
     delegate.sampleMetadata(timeUs, flags, size, offset, cryptoData);
+  }
+
+  private void onIdrSeen() {
+    idrSeen = true;
+    mode = MODE_NATIVE;
+    Log.d(TAG, "IDR keyframes present, native passthrough");
   }
 
   private void scanForIdr(ParsableByteArray data, int length) {
@@ -146,13 +138,13 @@ final class ZxKeyframeTrackOutput implements TrackOutput {
       if (p1 == 0 && p2 == 0 && p3 == 1) {
         if (isAvc) {
           if ((b & 0x1F) == 5) {
-            idrSeen = true;
+            onIdrSeen();
             return;
           }
         } else if (isHevc) {
           int type = (b >> 1) & 0x3F;
           if (type == 19 || type == 20) {
-            idrSeen = true;
+            onIdrSeen();
             return;
           }
         }
