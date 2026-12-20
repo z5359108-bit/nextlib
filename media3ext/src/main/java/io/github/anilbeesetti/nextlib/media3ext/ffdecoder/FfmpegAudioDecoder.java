@@ -38,8 +38,6 @@ final class FfmpegAudioDecoder
 
   private long nativeContext; // May be reassigned on resetting the codec.
   private boolean hasOutputFormat;
-  private boolean loggedFirstOutput;
-  private boolean loggedInvalidData;
   private volatile int channelCount;
   private volatile int sampleRate;
 
@@ -62,10 +60,8 @@ final class FfmpegAudioDecoder
     nativeContext =
         ffmpegInitialize(codecName, extraData, outputFloat, format.sampleRate, format.channelCount);
     if (nativeContext == 0) {
-      android.util.Log.e("ZX-FF", "decoder init FAILED codec=" + codecName);
       throw new FfmpegDecoderException("Initialization failed.");
     }
-    android.util.Log.i("ZX-FF", "decoder init OK codec=" + codecName + " sr=" + format.sampleRate + " ch=" + format.channelCount + " float=" + outputFloat);
     setInitialInputBufferSize(initialInputBufferSize);
   }
 
@@ -106,13 +102,8 @@ final class FfmpegAudioDecoder
     ByteBuffer outputData = outputBuffer.init(inputBuffer.timeUs, outputBufferSize);
     int result = ffmpegDecode(nativeContext, inputData, inputSize, outputBuffer, outputData, outputBufferSize);
     if (result == AUDIO_DECODER_ERROR_OTHER) {
-      android.util.Log.e("ZX-FF", "decode ERROR_OTHER codec=" + codecName);
       return new FfmpegDecoderException("Error decoding (see logcat).");
     } else if (result == AUDIO_DECODER_ERROR_INVALID_DATA) {
-      if (!loggedInvalidData) {
-        loggedInvalidData = true;
-        android.util.Log.w("ZX-FF", "decode INVALID_DATA codec=" + codecName + " (ilk)");
-      }
       // Treat invalid data errors as non-fatal to match the behavior of MediaCodec. No output will
       // be produced for this buffer, so mark it as decode-only to ensure that the audio sink's
       // position is reset when more audio is produced.
@@ -122,10 +113,6 @@ final class FfmpegAudioDecoder
       // There's no need to output empty buffers.
       outputBuffer.shouldBeSkipped = true;
       return null;
-    }
-    if (!loggedFirstOutput) {
-      loggedFirstOutput = true;
-      android.util.Log.i("ZX-FF", "decode FIRST OUTPUT codec=" + codecName + " bytes=" + result);
     }
     if (!hasOutputFormat) {
       channelCount = ffmpegGetChannelCount(nativeContext);
